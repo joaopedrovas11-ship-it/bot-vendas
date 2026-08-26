@@ -1,207 +1,67 @@
 import os
-import io
-import random
-import qrcode
+import stat
+from pathlib import Path
 import discord
 from discord.ext import commands
+from dotenv import load_dotenv
+
+# --- CORREÇÃO DE PERMISSÕES PARA A DISCLOUD ---
+BASE_DIR = Path(__file__).resolve().parent
+try:
+    # Dá permissão total (leitura/escrita) na pasta do bot no Linux
+    os.chmod(BASE_DIR, stat.S_IRWXU | stat.S_IRWXG | stat.S_IRWXO)
+except Exception as e:
+    print(f"⚠️ Aviso de permissão de pasta: {e}")
+# ----------------------------------------------
+
+from database import init_db
+from cogs.store import Store
+from cogs.tickets import Tickets
+from cogs.setup import Setup
+
+load_dotenv()
 
 TOKEN = os.getenv("DISCORD_TOKEN")
 
-CHAVE_PIX = "07448728555"
-PRODUTO = "Attack on Titan Produtos"
-PRECO = 19.90
-
-NOME_RECEBEDOR = "Thiago Fabiano"
-CIDADE = "ESTANCIA"
-
-
-# =========================
-# BOT
-# =========================
-
-intents = discord.Intents.default()
-
-bot = commands.Bot(
-    command_prefix="!",
-    intents=intents
-)
-
-
-# =========================
-# GERAR PIX
-# =========================
-
-def campo(id_campo, valor):
-    return f"{id_campo}{len(valor):02d}{valor}"
-
-
-def crc16(payload):
-    crc = 0xFFFF
-
-    for byte in payload.encode("utf-8"):
-        crc ^= byte << 8
-
-        for _ in range(8):
-            if crc & 0x8000:
-                crc = (crc << 1) ^ 0x1021
-            else:
-                crc <<= 1
-
-            crc &= 0xFFFF
-
-    return format(crc, "04X")
-
-
-def gerar_pix(valor):
-
-    valor_formatado = f"{valor:.2f}"
-
-    merchant_account = (
-        campo("00", "br.gov.bcb.pix")
-        + campo("01", CHAVE_PIX)
-    )
-
-    payload = (
-        campo("00", "01")
-        + campo("26", merchant_account)
-        + campo("52", "0000")
-        + campo("53", "986")
-        + campo("54", valor_formatado)
-        + campo("58", "BR")
-        + campo("59", NOME_RECEBEDOR[:25])
-        + campo("60", CIDADE[:15])
-        + campo("62", campo("05", "***"))
-    )
-
-    payload += "6304"
-
-    return payload + crc16(payload)
-
-
-# =========================
-# BOTÃO COMPRAR
-# =========================
-
-class LojaView(discord.ui.View):
-
-    def __init__(self):
-        super().__init__(timeout=None)
-
-    @discord.ui.button(
-        label="🛒 Comprar",
-        style=discord.ButtonStyle.green
-    )
-    async def comprar(
-        self,
-        interaction: discord.Interaction,
-        button: discord.ui.Button
-    ):
-
-        pedido = random.randint(10000, 99999)
-
-        codigo_pix = gerar_pix(PRECO)
-
-        qr = qrcode.make(codigo_pix)
-
-        imagem = io.BytesIO()
-
-        qr.save(
-            imagem,
-            format="PNG"
-        )
-
-        imagem.seek(0)
-
-        arquivo = discord.File(
-            imagem,
-            filename="pix.png"
-        )
-
-        embed = discord.Embed(
-            title="💳 Pagamento via PIX",
-            description=(
-                f"📦 **Produto:** {PRODUTO}\n"
-                f"💰 **Valor:** R$ {PRECO:.2f}\n"
-                f"🆔 **Pedido:** #{pedido}\n\n"
-                "📱 Escaneie o QR Code com seu banco.\n\n"
-                "📋 **PIX Copia e Cola:**"
-            ),
-            color=discord.Color.green()
-        )
-
-        embed.set_image(
-            url="attachment://pix.png"
-        )
-
-        await interaction.response.send_message(
-            content=f"```{codigo_pix}```",
-            embed=embed,
-            file=arquivo,
-            ephemeral=True
-        )
-
-
-# =========================
-# COMANDO /PRODUTOS
-# =========================
-
-@bot.tree.command(
-    name="produtos",
-    description="Mostra os produtos disponíveis"
-)
-async def produtos(
-    interaction: discord.Interaction
-):
-
-    embed = discord.Embed(
-        title= "🛒 Atack-Titan",
-        description="Escolha seu produto abaixo!",
-        color=discord.Color.blue()
-    )
-
-    embed.add_field(
-        name="📘 Produtos Jp",
-        value="💰 **R$ 19,90**",
-        inline=False
-    )
-
-    await interaction.response.send_message(
-        embed=embed,
-        view=LojaView()
-    )
-
-
-# =========================
-# BOT ONLINE
-# =========================
-
-@bot.event
-async def on_ready():
-
-    print(
-        f"🤖 Bot conectado como {bot.user}"
-    )
-
-    try:
-
-        sincronizados = await bot.tree.sync()
-
-        print(
-            f"✅ {len(sincronizados)} comando(s) sincronizado(s)!"
-        )
-
-    except Exception as erro:
-
-        print(
-            f"❌ Erro: {erro}"
-        )
-
-
-# =========================
-# INICIAR
-# =========================
-
 if not TOKEN:
-    raise RuntimeError("DISCORD_TOKEN não foi configurado.")
+    raise RuntimeError("DISCORD_TOKEN não foi definido no arquivo .env")
 
+# ID DO SEU SERVIDOR
+GUILD_ID = 1531990205001765054
+
+# Configuração de Intents
+intents = discord.Intents.default()
+intents.members = True
+intents.message_content = True
+
+
+class LojaBot(commands.Bot):
+    def __init__(self):
+        super().__init__(
+            command_prefix="!",
+            intents=intents,
+            help_command=None
+        )
+
+    async def setup_hook(self):
+        # Inicializa o banco de dados
+        init_db()
+
+        # Carrega os Cogs
+        await self.add_cog(Store(self))
+        await self.add_cog(Tickets(self))
+        await self.add_cog(Setup(self))
+
+        # Sincroniza os comandos no seu servidor
+        guild = discord.Object(id=GUILD_ID)
+        self.tree.copy_global_to(guild=guild)
+        await self.tree.sync(guild=guild)
+
+        print("✅ Slash commands sincronizados no servidor.")
+
+    async def on_ready(self):
+        print(f"🤖 Bot online: {self.user} (ID: {self.user.id})")
+
+
+bot = LojaBot()
 bot.run(TOKEN)
