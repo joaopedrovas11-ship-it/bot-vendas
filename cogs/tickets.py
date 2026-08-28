@@ -2,6 +2,9 @@ import discord
 from discord.ext import commands
 from database import get_settings
 
+# 👇 COLOQUE O ID DO SEU CARGO DE SUPORTE/ATENDENTE AQUI (apenas números):
+ID_CARGO_SUPORTE = 1541794748392673330
+
 
 # --- BOTOES DENTRO DO TICKET ---
 class TicketControlView(discord.ui.View):
@@ -63,24 +66,40 @@ async def criar_ticket_compra(
     categoria_id = get_settings(shop_key, "ticket_category_id")
     categoria = guild.get_channel(categoria_id) if categoria_id else None
 
+    # Busca o cargo de suporte pelo ID
+    cargo_suporte = guild.get_role(1541794748392673330)
+
     # Permissões do ticket
     overwrites = {
         guild.default_role: discord.PermissionOverwrite(
-            read_messages=False
+            view_channel=False
         ),
 
         user: discord.PermissionOverwrite(
-            read_messages=True,
+            view_channel=True,
             send_messages=True,
+            read_message_history=True,
             attach_files=True
         ),
 
         guild.me: discord.PermissionOverwrite(
-            read_messages=True,
+            view_channel=True,
             send_messages=True,
+            read_message_history=True,
             manage_channels=True
         )
     }
+
+    # 👉 Adiciona o cargo de suporte às permissões do canal
+    if cargo_suporte:
+        overwrites[cargo_suporte] = discord.PermissionOverwrite(
+            view_channel=True,
+            send_messages=True,
+            read_message_history=True,
+            attach_files=True
+        )
+    else:
+        print(f"⚠️ AVISO: Cargo de suporte (ID: {ID_CARGO_SUPORTE}) não foi encontrado no servidor!")
 
     # Nome do canal
     nome_canal = (
@@ -144,9 +163,12 @@ async def criar_ticket_compra(
         text="Aguarde um atendente validar seu comprovante."
     )
 
+    # Mensagem de notificação marcando o usuário e o cargo (se existir)
+    mencao_suporte = f" {cargo_suporte.mention}" if cargo_suporte else ""
+
     # Envia o ticket com os dois botões
     await ticket_channel.send(
-        content=f"{user.mention}",
+        content=f"{user.mention}{mencao_suporte}",
         embed=embed_ticket,
         view=TicketControlView(produto["chave_pix"])
     )
